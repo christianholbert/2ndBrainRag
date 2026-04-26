@@ -62,6 +62,67 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "reflect_on_conversation",
+        "description": "Review candidate durable memories at conversation wrap-up, suggest links/duplicates, and optionally write accepted subject memories.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "conversation_summary": {
+                    "type": "string",
+                    "description": "Brief summary of the conversation being reflected on. The server cannot see the chat unless the agent provides this.",
+                },
+                "candidate_memories": {
+                    "type": "array",
+                    "description": "Atomic durable memory candidates extracted by the agent from the conversation.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "subject": {"type": "string"},
+                            "summary": {"type": "string"},
+                            "details": {"type": "string"},
+                            "memory_type": {
+                                "type": "string",
+                                "enum": [
+                                    "identity",
+                                    "personal_context",
+                                    "preference",
+                                    "working_style",
+                                    "correction",
+                                    "project",
+                                    "decision",
+                                    "open_question",
+                                    "next_step",
+                                    "gap",
+                                    "relationship",
+                                    "other",
+                                ],
+                                "default": "other",
+                            },
+                            "importance": {"type": "integer", "minimum": 1, "maximum": 5, "default": 3},
+                            "confidence": {"type": "string", "enum": ["low", "medium", "high"], "default": "medium"},
+                            "source": {"type": "string", "default": "conversation reflection"},
+                            "tags": {"type": "array", "items": {"type": "string"}},
+                            "links": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Accepted links to write if mode is write. Suggested links are returned separately.",
+                            },
+                            "evidence": {"type": "array", "items": {"type": "string"}},
+                            "open_questions": {"type": "array", "items": {"type": "string"}},
+                            "next_steps": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["subject", "summary"],
+                    },
+                },
+                "mode": {"type": "string", "enum": ["propose", "write"], "default": "propose"},
+                "suggested_link_limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
+                "duplicate_limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 3},
+                "rebuild": {"type": "boolean", "default": True},
+            },
+            "required": ["conversation_summary", "candidate_memories"],
+        },
+    },
+    {
         "name": "rebuild_index",
         "description": "Rebuild the local RAG index from the configured Obsidian vault.",
         "inputSchema": {
@@ -255,6 +316,83 @@ def load_fresh_index() -> dict[str, Any]:
     return index
 
 
+def reflect_on_conversation(arguments: dict[str, Any]) -> dict[str, Any]:
+    index = load_fresh_index()
+    mode = arguments.get("mode", "propose")
+    candidates = arguments.get("candidate_memories", [])
+    suggested_link_limit = int(arguments.get("suggested_link_limit", 5))
+    duplicate_limit = int(arguments.get("duplicate_limit", 3))
+    proposals: list[dict[str, Any]] = []
+    written: list[dict[str, Any]] = []
+
+    for candidate in candidates:
+        subject = candidate["subject"]
+        summary = candidate["summary"]
+        details = candidate.get("details")
+        query = " ".join(part for part in [subject, summary, details or ""] if part.strip())
+        duplicates = search(index, query, duplicate_limit)
+        links = suggest_links(
+            index,
+            subject=subject,
+            summary=summary,
+            details=details,
+            limit=suggested_link_limit,
+        )
+        proposal = {
+            "subject": subject,
+            "summary": summary,
+            "details": details,
+            "memory_type": candidate.get("memory_type", "other"),
+            "importance": candidate.get("importance", 3),
+            "confidence": candidate.get("confidence", "medium"),
+            "accepted_links": candidate.get("links", []),
+            "suggested_links": links,
+            "possible_duplicates": duplicates,
+            "recommended_action": "review",
+        }
+        if duplicates and duplicates[0].get("score", 0) >= 0.72:
+            proposal["recommended_action"] = "skip_or_merge_possible_duplicate"
+        elif candidate.get("confidence", "medium") == "low":
+            proposal["recommended_action"] = "review_low_confidence"
+        else:
+            proposal["recommended_action"] = "write_if_still_relevant"
+        proposals.append(proposal)
+
+        if mode == "write":
+            vault = configured_vault()
+            result = create_subject_memory(
+                vault,
+                subject=subject,
+                summary=summary,
+                details=details,
+                memory_type=candidate.get("memory_type"),
+                importance=candidate.get("importance"),
+                confidence=candidate.get("confidence"),
+                source=candidate.get("source", "conversation reflection"),
+                tags=candidate.get("tags"),
+                links=candidate.get("links"),
+                evidence=candidate.get("evidence"),
+                open_questions=candidate.get("open_questions"),
+                next_steps=candidate.get("next_steps"),
+            )
+            written.append(result_payload(result))
+
+    rebuilt = None
+    if mode == "write" and written and arguments.get("rebuild", True):
+        vault = configured_vault()
+        rebuilt = rebuild_payload(vault, index_dir_from_env())
+
+    return {
+        "mode": mode,
+        "conversation_summary": arguments["conversation_summary"],
+        "candidate_count": len(candidates),
+        "proposals": proposals,
+        "written": written,
+        "rebuilt_index": rebuilt,
+        "note": "The server cannot infer memories from a hidden chat transcript; the agent must provide candidate_memories.",
+    }
+
+
 def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "search_memories":
         index = load_fresh_index()
@@ -283,6 +421,8 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 exclude_paths=arguments.get("exclude_paths"),
             )
         )
+    if name == "reflect_on_conversation":
+        return text_result(reflect_on_conversation(arguments))
     if name == "rebuild_index":
         vault = Path(arguments["vault_path"]).expanduser().resolve() if arguments.get("vault_path") else vault_path_from_env()
         if vault is None:

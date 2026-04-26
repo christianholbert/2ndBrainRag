@@ -23,6 +23,10 @@ Do not dump large memories into context. Retrieve narrowly, inspect the best mat
 
 ## Memory Capture
 
+At the end of a substantial conversation, run a memory reflection pass before final response if durable context may have been learned. Call `reflect_on_conversation` with a short conversation summary and 0-3 candidate atomic memories.
+
+Default to `mode: "propose"` unless the user has explicitly asked for automatic memory writes or the environment policy clearly permits writing. Use `mode: "write"` only for high-confidence, non-sensitive, durable memories. If there are no good candidates, do not write anything.
+
 Use `create_subject_memory` when the conversation reveals durable context that would likely improve future work with the user. Subject-based memory is the default: choose the smallest useful subject, write one atomic memory, and link related subjects. Before writing, call `suggest_memory_links` with the intended subject, summary, and details; inspect the suggestions and pass only defensible links to `create_subject_memory`.
 
 Good memory candidates include:

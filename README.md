@@ -220,6 +220,7 @@ Some MCP clients do not expand `${HOME}` inside JSON. If yours does not, use an 
 | `get_memory` | Read one indexed note by path, title, or filename stem |
 | `graph_neighbors` | Inspect linked notes around a memory |
 | `suggest_memory_links` | Find existing notes worth linking before writing a new memory |
+| `reflect_on_conversation` | Wrap-up reflection tool for proposing or writing durable memories |
 | `create_subject_memory` | Create an atomic durable note under a subject and update the subject index |
 | `append_memory` | Append rough capture to `AI Memory Inbox/YYYY-MM-DD.md` |
 | `create_memory_note` | Create a larger named structured note |
@@ -276,6 +277,42 @@ AI Memory Subjects/
 ```
 
 Subject index notes are maps of content. The atomic memory notes are the actual long-term memory units.
+
+## Conversation Wrap-Up Reflection
+
+The server does not passively watch chats. An agent must intentionally call the memory tools.
+
+The recommended wrap-up flow is:
+
+1. Near the end of a substantial conversation, the agent asks: "Did we learn anything durable?"
+2. If yes, it extracts 0-3 atomic candidate memories.
+3. It calls `reflect_on_conversation` in `mode: "propose"`.
+4. The server returns possible duplicates and suggested links for each candidate.
+5. The agent either writes accepted memories with `create_subject_memory`, or calls `reflect_on_conversation` with `mode: "write"` after selecting accepted links.
+
+This is deliberately a reflection step rather than hidden background monitoring. It keeps memory useful, auditable, and less likely to fill with noise.
+
+Example proposal call:
+
+```json
+{
+  "conversation_summary": "The user decided that durable AI memory should be subject-based and use suggested links before writing.",
+  "candidate_memories": [
+    {
+      "subject": "AI Memory System",
+      "summary": "Durable memories should be proposed at conversation wrap-up before being written.",
+      "details": "The server cannot see hidden chat context, so the agent must provide candidate memories and use suggested links before committing them.",
+      "memory_type": "decision",
+      "importance": 5,
+      "confidence": "high",
+      "evidence": [
+        "The user asked what kicks off saving memory and whether it should happen as a wrap-up command."
+      ]
+    }
+  ],
+  "mode": "propose"
+}
+```
 
 ## Nightly Rebuild on macOS
 

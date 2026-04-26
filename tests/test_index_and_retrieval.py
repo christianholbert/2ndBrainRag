@@ -4,7 +4,7 @@ from obsidian_memory_mcp.config import write_config
 from obsidian_memory_mcp.indexer import build_index
 from obsidian_memory_mcp.memory_write import append_memory, create_memory_note, create_subject_memory
 from obsidian_memory_mcp.retrieval import get_note, search, suggest_links
-from obsidian_memory_mcp.server import index_age_hours
+from obsidian_memory_mcp.server import index_age_hours, reflect_on_conversation
 
 
 def test_build_and_search_sample_vault(tmp_path: Path) -> None:
@@ -137,3 +137,37 @@ def test_config_file_can_store_vault_and_index_paths(tmp_path: Path, monkeypatch
 
 def test_index_age_hours_handles_missing_timestamp() -> None:
     assert index_age_hours({}) is None
+
+
+def test_reflect_on_conversation_proposes_without_writing(tmp_path: Path, monkeypatch) -> None:
+    vault = tmp_path / "vault"
+    index_dir = tmp_path / "index"
+    config_path = tmp_path / "config.json"
+    vault.mkdir()
+    (vault / "Welcome.md").write_text("# Welcome\n\nDurable memories should be linked.\n", encoding="utf-8")
+
+    monkeypatch.setenv("OBSIDIAN_MEMORY_CONFIG", str(config_path))
+    monkeypatch.delenv("OBSIDIAN_MEMORY_VAULT", raising=False)
+    monkeypatch.delenv("OBSIDIAN_MEMORY_INDEX", raising=False)
+    write_config(vault_path=vault, index_dir=index_dir, config_path=config_path)
+    build_index(vault, index_dir)
+
+    result = reflect_on_conversation(
+        {
+            "conversation_summary": "The user discussed memory reflection.",
+            "candidate_memories": [
+                {
+                    "subject": "AI Memory System",
+                    "summary": "Agents should reflect on durable memories at conversation wrap-up.",
+                    "details": "The server needs candidate memories from the agent.",
+                    "memory_type": "decision",
+                    "confidence": "high",
+                }
+            ],
+            "mode": "propose",
+        }
+    )
+
+    assert result["candidate_count"] == 1
+    assert result["written"] == []
+    assert result["proposals"][0]["suggested_links"]
