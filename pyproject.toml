@@ -1,0 +1,18 @@
+[project]
+name = "obsidian-memory-rag"
+version = "0.1.0"
+description = "Local MCP server for graph-aware RAG over an Obsidian-style Markdown vault."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+obsidian-memory-mcp = "obsidian_memory_mcp.server:main"
+obsidian-memory-rebuild = "obsidian_memory_mcp.indexer:main"
+obsidian-memory-init = "obsidian_memory_mcp.bootstrap:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
